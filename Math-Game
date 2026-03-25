@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Percentile Tug-of-War: Pro Edition</title>
+    <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f0f2f5; margin: 0; padding: 20px; text-align: center; }
+        #game-container { max-width: 900px; margin: auto; background: white; border-radius: 15px; padding: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        
+        /* Menu Styles */
+        #menu { margin-bottom: 20px; padding: 20px; background: #eee; border-radius: 10px; }
+        .mode-btn { padding: 15px 30px; font-size: 1.2rem; cursor: pointer; margin: 10px; border: none; border-radius: 8px; transition: 0.3s; color: white; }
+        .single-btn { background: #28a745; }
+        .multi-btn { background: #007bff; }
+
+        /* Tug of War Visuals */
+        #rope-lane { position: relative; width: 100%; height: 60px; background: #333; margin: 30px 0; border-radius: 30px; overflow: hidden; border: 4px solid #222; }
+        #rope-line { position: absolute; top: 50%; width: 100%; height: 6px; background: #8d6e63; transform: translateY(-50%); }
+        #rope-marker { position: absolute; width: 40px; height: 100%; background: #ffc107; left: 50%; transform: translateX(-50%); transition: left 0.5s ease; z-index: 2; border: 2px solid #000; }
+        .win-zone { position: absolute; width: 10%; height: 100%; opacity: 0.3; }
+        .left-win { left: 0; background: red; }
+        .right-win { right: 0; background: blue; }
+
+        /* Split Screen */
+        .players-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; display: none; }
+        .player-card { padding: 15px; border-radius: 12px; border: 3px solid #ddd; background: #fff; }
+        .p1 { border-color: #dc3545; }
+        .p2 { border-color: #007bff; }
+        
+        .data-display { font-family: monospace; font-size: 1.3rem; background: #222; color: #0f0; padding: 10px; border-radius: 5px; margin: 10px 0; }
+        input { width: 80%; padding: 12px; font-size: 1.1rem; margin-top: 10px; border-radius: 5px; border: 1px solid #ccc; }
+        button.submit-btn { width: 80%; padding: 10px; margin-top: 5px; cursor: pointer; border: none; border-radius: 5px; color: white; font-weight: bold; }
+        
+        #qr-area { margin-top: 40px; border-top: 1px solid #ddd; padding-top: 20px; }
+        #qrcode { display: flex; justify-content: center; margin-top: 10px; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <h1>🥇 Percentile Tug-of-War</h1>
+    
+    <div id="menu">
+        <h2>Select Game Mode</h2>
+        <button class="mode-btn single-btn" onclick="startReady('single')">Single Player (vs CPU)</button>
+        <button class="mode-btn multi-btn" onclick="startReady('multi')">Two Players (1v1)</button>
+    </div>
+
+    <div id="game-arena" class="hidden">
+        <div id="rope-lane">
+            <div class="win-zone left-win"></div>
+            <div id="rope-line"></div>
+            <div id="rope-marker"></div>
+            <div class="win-zone right-win"></div>
+        </div>
+
+        <div class="players-grid" id="grid">
+            <div class="player-card p1">
+                <h2 id="p1-label">You (Left)</h2>
+                <div id="p1-data" class="data-display">---</div>
+                <h3 id="p1-q">P?? = ?</h3>
+                <input type="number" id="p1-input" step="0.01" placeholder="Answer">
+                <button class="submit-btn" style="background:#dc3545" onclick="checkAns(1)">ENTER</button>
+            </div>
+
+            <div class="player-card p2">
+                <h2 id="p2-label">Opponent (Right)</h2>
+                <div id="p2-data" class="data-display">---</div>
+                <h3 id="p2-q">P?? = ?</h3>
+                <input type="number" id="p2-input" step="0.01" placeholder="Answer">
+                <button class="submit-btn" id="p2-btn" style="background:#007bff" onclick="checkAns(2)">ENTER</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="qr-area">
+        <p>Scan to play on mobile:</p>
+        <div id="qrcode"></div>
+    </div>
+</div>
+
+<script>
+    let p1Ans, p2Ans, gameMode;
+    let ropePos = 50;
+    let cpuTimer;
+
+    function startReady(mode) {
+        gameMode = mode;
+        document.getElementById('menu').classList.add('hidden');
+        document.getElementById('game-arena').classList.remove('hidden');
+        document.getElementById('grid').style.display = 'grid';
+        
+        if(mode === 'single') {
+            document.getElementById('p2-label').innerText = "CPU (AI)";
+            document.getElementById('p2-input').disabled = true;
+            document.getElementById('p2-btn').style.display = 'none';
+            startCPU();
+        }
+        
+        resetGame();
+    }
+
+    function generateTask(p) {
+        const size = Math.floor(Math.random() * 3) + 5; 
+        const data = Array.from({length: size}, () => Math.floor(Math.random() * 50) + 1).sort((a, b) => a - b);
+        const k = [10, 25, 50, 75, 90][Math.floor(Math.random() * 5)];
+        
+        // Formula: i = (k/100)(n+1)
+        let index = (k / 100) * (data.length + 1);
+        let low = Math.floor(index), high = Math.ceil(index);
+        let ans = (low === high) ? data[low-1] : data[low-1] + (index-low)*(data[high-1]-data[low-1]);
+        ans = Math.round(ans * 100) / 100;
+
+        document.getElementById(`p${p}-data`).innerText = data.join(", ");
+        document.getElementById(`p${p}-q`).innerText = `Find P${k}`;
+        if(p===1) p1Ans = ans; else p2Ans = ans;
+    }
+
+    function checkAns(p) {
+        const val = parseFloat(document.getElementById(`p${p}-input`).value);
+        if (val === (p === 1 ? p1Ans : p2Ans)) {
+            ropePos += (p === 1) ? -8 : 8;
+            updateUI(p);
+        } else { alert("Incorrect! Try again."); }
+    }
+
+    function updateUI(p) {
+        document.getElementById('rope-marker').style.left = ropePos + "%";
+        document.getElementById(`p${p}-input`).value = "";
+        generateTask(p);
+        if (ropePos <= 10) endGame("Left Side Wins!");
+        if (ropePos >= 90) endGame("Right Side Wins!");
+    }
+
+    function startCPU() {
+        clearInterval(cpuTimer);
+        cpuTimer = setInterval(() => {
+            if(gameMode === 'single') {
+                ropePos += 8; // CPU pulls right
+                updateUI(2);
+            }
+        }, 12000); // CPU moves every 12 seconds
+    }
+
+    function endGame(msg) {
+        alert(msg);
+        location.reload();
+    }
+
+    function resetGame() {
+        ropePos = 50;
+        generateTask(1);
+        generateTask(2);
+        new QRCode(document.getElementById("qrcode"), { text: window.location.href, width: 100, height: 100 });
+    }
+</script>
+</body>
+</html>
